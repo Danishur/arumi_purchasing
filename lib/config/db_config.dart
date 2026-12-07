@@ -9,7 +9,7 @@
 /// standar untuk development LOCAL. Sesuaikan kalau environment kamu beda
 /// (lihat TUTORIAL_MYSQL.md untuk cara setting-nya step-by-step).
 class DbConfig {
-  static const String host = 'localhost';
+  static const String host = '100.111.96.45';
   static const int port = 3306;
   static const String user = 'flutter_user';
   static const String password = 'Flutter123!';
