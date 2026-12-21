@@ -48,8 +48,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           icon: const Icon(Icons.check_circle, color: AppColors.secondary, size: 40),
-          title: const Text('Permintaan terkirim'),
-          content: const Text('Password baru berlaku setelah disetujui owner. Login pakai password lama dulu.'),
+          content: const Text('Permintaan berhasil terkirim',
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
         ),
       );

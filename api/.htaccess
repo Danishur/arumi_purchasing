@@ -1,0 +1,11 @@
+# Jangan tampilkan isi folder, dan blokir akses langsung ke file konfigurasi.
+Options -Indexes
+<FilesMatch "^(config|config\.sample|bootstrap)\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

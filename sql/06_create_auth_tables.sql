@@ -34,6 +34,6 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Akun owner bawaan dibuat otomatis oleh aplikasi:
---   user/email : owner@arumi.co.id
---   password   : Owner123!
+--   user/email : adam@arumi-sn.com
+--   password   : qwerty123
 -- SEGERA ganti lewat Settings > Management User > Change Password.

@@ -14,7 +14,6 @@ dependencies:
   # Koneksi langsung Flutter <-> MySQL (tanpa backend API terpisah).
   # Package pure-Dart yang sudah lama & stabil, API query-nya jarang
   # berubah antar versi.
-  mysql1: ^0.20.0
 
   # State management (konsisten dengan project sebelumnya)
   provider: ^6.1.2

@@ -326,8 +326,8 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
               ElevatedButton(onPressed: _loadCustomers, child: const Text('Coba Lagi')),
               const SizedBox(height: 8),
               const Text(
-                'Pastikan MySQL (XAMPP) sudah dijalankan dan pengaturan di\n'
-                'lib/config/db_config.dart sudah sesuai. Lihat TUTORIAL_MYSQL.md.',
+                'Pastikan internet aktif dan alamat API di\n'
+                'lib/config/api_config.dart sudah benar. Lihat TUTORIAL_HOSTING.md.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11, color: AppColors.textMuted),
               ),

@@ -19,6 +19,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _idNumber = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _confirm = TextEditingController();
   String? _position;
   bool _loading = false;
 
@@ -28,6 +29,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _idNumber.dispose();
     _email.dispose();
     _password.dispose();
+    _confirm.dispose();
     super.dispose();
   }
 
@@ -36,12 +38,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _position == null ||
         _idNumber.text.trim().isEmpty ||
         _email.text.trim().isEmpty ||
-        _password.text.isEmpty) {
+        _password.text.isEmpty ||
+        _confirm.text.isEmpty) {
       showAuthSnack(context, 'Semua kolom wajib diisi.', error: true);
       return;
     }
     if (_password.text.length < 6) {
       showAuthSnack(context, 'Password minimal 6 karakter.', error: true);
+      return;
+    }
+    if (_password.text != _confirm.text) {
+      showAuthSnack(context, 'Konfirmasi password tidak sama.', error: true);
       return;
     }
     setState(() => _loading = true);
@@ -129,9 +136,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const SizedBox(height: 14),
             AuthField(controller: _email, hint: 'User / Email', icon: Icons.mail_outline),
             const SizedBox(height: 14),
+            AuthField(controller: _password, hint: 'Password', icon: Icons.lock_outline, obscure: true),
+            const SizedBox(height: 14),
             AuthField(
-              controller: _password,
-              hint: 'Password',
+              controller: _confirm,
+              hint: 'Confirm Password',
               icon: Icons.lock_outline,
               obscure: true,
               action: TextInputAction.done,

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/database_service.dart';
 import '../utils/app_theme.dart';
-import '../utils/dropdown_options_cache.dart';
 import '../widgets/auth_widgets.dart';
 import 'login_screen.dart';
 
@@ -29,7 +28,6 @@ class _SplashScreenState extends State<SplashScreen> {
     try {
       final minShow = Future.delayed(const Duration(milliseconds: 1800));
       await DatabaseService.instance.ensureAuthTables();
-      await DropdownOptionsCache.loadAll();
       await minShow;
       if (!mounted) return;
       Navigator.of(context).pushReplacement(

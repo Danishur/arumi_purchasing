@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../services/database_service.dart';
+import '../utils/dropdown_options_cache.dart';
 
 /// User yang sedang login di aplikasi. Saat login, nama & id user juga
 /// dititipkan ke [DatabaseService] supaya setiap tambah / ubah / hapus
@@ -19,11 +20,16 @@ class AuthProvider extends ChangeNotifier {
     _user = u;
     DatabaseService.actorId = (u['id'] as num).toInt();
     DatabaseService.actorName = (u['name'] ?? u['email']).toString();
+    // Pilihan dropdown butuh login, jadi dimuat di sini (bukan di splash).
+    try {
+      await DropdownOptionsCache.loadAll();
+    } catch (_) {}
     notifyListeners();
   }
 
   void logout() {
     _user = null;
+    DatabaseService.instance.logoutUser();
     DatabaseService.actorId = null;
     DatabaseService.actorName = '';
     notifyListeners();

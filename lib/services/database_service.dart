@@ -1,81 +1,27 @@
-import 'package:mysql1/mysql1.dart';
-import 'dart:convert';
-import 'dart:math';
-import '../config/db_config.dart';
+import 'api_client.dart';
 
-/// Singleton untuk mengelola koneksi & query MySQL.
+/// Singleton untuk akses data lewat API di hosting.
 ///
-/// Pola singleton + memoized Future ini sengaja disamakan dengan
-/// DatabaseHelper di project POC sebelumnya (yang sempat kena bug race
-/// condition saat banyak layar minta akses database bersamaan di awal
-/// buka app) -- di sini dari awal sudah aman dari bug yang sama.
+/// Dulu langsung ke MySQL; sekarang semua query dikirim ke
+/// `ApiConfig.baseUrl` (PHP) yang memeriksa login & hak akses. Bentuk
+/// `conn.query(sql, [params])` sengaja dipertahankan.
 class DatabaseService {
   DatabaseService._privateConstructor();
   static final DatabaseService instance = DatabaseService._privateConstructor();
 
-  MySqlConnection? _connection;
-  Future<MySqlConnection>? _connectingFuture;
+  final ApiClient _api = ApiClient.instance;
 
-  Future<MySqlConnection> get _conn async {
-    if (_connection != null) return _connection!;
-    _connectingFuture ??= _connect();
-    try {
-      _connection = await _connectingFuture;
-      return _connection!;
-    } catch (e) {
-      _connectingFuture = null;
-      rethrow;
-    }
-  }
+  Future<ApiConnection> get _conn async => _api.connection;
 
-  Future<MySqlConnection> _connect() async {
-    // ignore: avoid_print
-    print('=== DB CONFIG YANG DIPAKAI SAAT INI ===');
-    // ignore: avoid_print
-    print('host      : ${DbConfig.host}');
-    // ignore: avoid_print
-    print('port      : ${DbConfig.port}');
-    // ignore: avoid_print
-    print('user      : ${DbConfig.user}');
-    // ignore: avoid_print
-    print(
-        'password  : ${DbConfig.password.isEmpty ? "(KOSONG)" : "(BERISI ${DbConfig.password.length} karakter)"}');
-    // ignore: avoid_print
-    print('database  : ${DbConfig.databaseName}');
-    // ignore: avoid_print
-    print('========================================');
-
-    return MySqlConnection.connect(
-      ConnectionSettings(
-        host: DbConfig.host,
-        port: DbConfig.port,
-        user: DbConfig.user,
-        password: DbConfig.password,
-        db: DbConfig.databaseName,
-      ),
-    );
-  }
-
+  /// Cek server bisa dihubungi.
   Future<void> testConnection() async {
-    final conn = await _conn;
-    await conn.query('SELECT 1');
+    await _api.post('ping', {});
   }
 
-  /// Konversi hasil query mentah jadi Map yang aman dipakai UI.
-  /// Kolom bertipe TEXT/BLOB kadang dikembalikan package mysql1
-  /// sebagai objek Blob, bukan String -- ini bikin error type cast
-  /// kalau langsung dipakai. Di sini di-convert dulu jadi String biasa.
-  Map<String, dynamic> _convertRow(Map<String, dynamic> fields) {
-    final map = <String, dynamic>{};
-    fields.forEach((key, value) {
-      if (value is Blob) {
-        map[key] = utf8.decode(value.toBytes());
-      } else {
-        map[key] = value;
-      }
-    });
-    return map;
-  }
+  /// Hasil dari API sudah berupa tipe Dart biasa (String, int, double,
+  /// DateTime), jadi cukup disalin.
+  Map<String, dynamic> _convertRow(Map<String, dynamic> fields) =>
+      Map<String, dynamic>.from(fields);
 
   // ==================== CUSTOMER ====================
 
@@ -875,86 +821,47 @@ class DatabaseService {
 
   /// Akun owner bawaan (dibuat sekali kalau belum ada owner di tabel).
   /// SEGERA diganti lewat Settings > Management User > Change Password.
-  static const String defaultOwnerEmail = 'owner@arumi.co.id';
-  static const String defaultOwnerPassword = 'Owner123!';
+  static const String defaultOwnerEmail = 'adam@arumi-sn.com';
+  static const String defaultOwnerPassword = 'qwerty123';
+
+  /// Akun owner versi lama. Kalau database lama masih memakainya, otomatis
+  /// dipindah ke [defaultOwnerEmail] / [defaultOwnerPassword] (sekali saja).
+  static const String legacyOwnerEmail = 'owner@arumi.co.id';
 
   /// Riwayat aktivitas otomatis dihapus kalau umurnya lebih dari ini.
   static const int historyRetentionMonths = 5;
 
-  static String _newSalt() {
-    final rnd = Random.secure();
-    return List.generate(16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-  }
-
   static String _s(dynamic v) => (v ?? '').toString();
 
-  Future<void> ensureAuthTables() async {
-    final conn = await _conn;
-    await conn.query('''
-      CREATE TABLE IF NOT EXISTS app_users (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        name VARCHAR(150) NOT NULL,
-        position VARCHAR(100) NULL,
-        id_number VARCHAR(100) NULL,
-        email VARCHAR(150) NOT NULL UNIQUE,
-        password_salt VARCHAR(64) NOT NULL,
-        password_hash VARCHAR(64) NOT NULL,
-        pending_salt VARCHAR(64) NULL,
-        pending_hash VARCHAR(64) NULL,
-        role VARCHAR(20) NOT NULL DEFAULT 'user',
-        status VARCHAR(20) NOT NULL DEFAULT 'pending',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        approved_at DATETIME NULL
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    ''');
-    await conn.query('''
-      CREATE TABLE IF NOT EXISTS activity_logs (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        user_id INT NULL,
-        user_name VARCHAR(150) NULL,
-        action VARCHAR(20) NOT NULL,
-        module VARCHAR(40) NOT NULL,
-        record_label VARCHAR(255) NULL,
-        detail TEXT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        INDEX idx_activity_created (created_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    ''');
-
-    final owners = await conn.query("SELECT id FROM app_users WHERE role = 'owner' LIMIT 1");
-    if (owners.isEmpty) {
-      final salt = _newSalt();
-      await conn.query(
-        '''INSERT INTO app_users
-           (name, position, id_number, email, password_salt, password_hash, role, status, approved_at)
-           VALUES (?, ?, ?, ?, ?, SHA2(CONCAT(?, ?), 256), 'owner', 'active', NOW())''',
-        ['Owner', 'Owner', '-', defaultOwnerEmail, salt, salt, defaultOwnerPassword],
-      );
+  /// Panggil endpoint auth/owner; error server jadi [AuthException].
+  Future<Map<String, dynamic>> _auth(String action, [Map<String, dynamic>? body]) async {
+    try {
+      return await _api.post(action, body ?? {});
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
     }
-    await purgeOldLogs();
   }
 
-  /// Hapus riwayat yang sudah lewat [historyRetentionMonths] bulan.
-  Future<void> purgeOldLogs() async {
-    final conn = await _conn;
-    await conn.query(
-      'DELETE FROM activity_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL ? MONTH)',
-      [historyRetentionMonths],
-    );
+  /// Membuat tabel user/riwayat (kalau belum ada), akun owner bawaan,
+  /// dan menghapus riwayat lama -- semua dikerjakan server.
+  Future<void> ensureAuthTables() async {
+    await _api.post('init', {});
   }
 
-  /// Catat 1 aktivitas. Tidak pernah melempar error (pencatatan gagal
-  /// tidak boleh menggagalkan simpan data) dan dilewati kalau belum ada
-  /// user yang login.
+  /// Riwayat dibersihkan otomatis oleh server (lihat `init`).
+  Future<void> purgeOldLogs() async {}
+
+  /// Catat 1 aktivitas. Tidak pernah melempar error dan dilewati kalau
+  /// belum ada user yang login. Nama user diambil server dari token.
   Future<void> _log(String action, String module, String label, {String? detail}) async {
     if (actorId == null) return;
     try {
-      final conn = await _conn;
-      await conn.query(
-        '''INSERT INTO activity_logs (user_id, user_name, action, module, record_label, detail)
-           VALUES (?, ?, ?, ?, ?, ?)''',
-        [actorId, actorName, action, module, label, detail],
-      );
+      await _api.post('log', {
+        'log_action': action,
+        'module': module,
+        'label': label,
+        'detail': detail,
+      });
     } catch (_) {}
   }
 
@@ -980,157 +887,83 @@ class DatabaseService {
     required String email,
     required String password,
   }) async {
-    final conn = await _conn;
-    final salt = _newSalt();
-    final existing = await conn.query('SELECT id, status FROM app_users WHERE LOWER(email) = LOWER(?)', [email]);
-    if (existing.isNotEmpty) {
-      final row = _convertRow(existing.first.fields);
-      if (_s(row['status']) != 'rejected') {
-        throw AuthException('Email ini sudah terdaftar.');
-      }
-      await conn.query(
-        '''UPDATE app_users SET name = ?, position = ?, id_number = ?, password_salt = ?,
-           password_hash = SHA2(CONCAT(?, ?), 256), status = 'pending', created_at = NOW()
-           WHERE id = ?''',
-        [name, position, idNumber, salt, salt, password, row['id']],
-      );
-      return;
-    }
-    await conn.query(
-      '''INSERT INTO app_users (name, position, id_number, email, password_salt, password_hash, role, status)
-         VALUES (?, ?, ?, ?, ?, SHA2(CONCAT(?, ?), 256), 'user', 'pending')''',
-      [name, position, idNumber, email, salt, salt, password],
-    );
+    await _auth('register', {
+      'name': name,
+      'position': position,
+      'id_number': idNumber,
+      'email': email,
+      'password': password,
+    });
   }
 
   /// Cek login. Mengembalikan data user, atau melempar [AuthException]
   /// dengan pesan yang siap ditampilkan.
   Future<Map<String, dynamic>> loginUser(String email, String password) async {
-    final conn = await _conn;
-    final found = await conn.query(
-      '''SELECT id, name, position, id_number, email, role, status,
-                (password_hash = SHA2(CONCAT(password_salt, ?), 256)) AS ok
-         FROM app_users WHERE LOWER(email) = LOWER(?) LIMIT 1''',
-      [password, email],
-    );
-    if (found.isEmpty) throw AuthException('User / email atau password salah.');
-    final row = _convertRow(found.first.fields);
-    final ok = row['ok'];
-    if (!(ok == 1 || ok == true)) throw AuthException('User / email atau password salah.');
-    final status = _s(row['status']);
-    if (status == 'pending') {
-      throw AuthException('Akun kamu masih menunggu persetujuan owner.');
-    }
-    if (status == 'rejected') {
-      throw AuthException('Pendaftaran akun kamu ditolak owner.');
-    }
-    row.remove('ok');
-    return row;
+    final res = await _auth('login', {'email': email, 'password': password});
+    _api.token = res['token'] as String?;
+    return Map<String, dynamic>.from(res['user'] as Map);
+  }
+
+  /// Keluar: token dibuang.
+  void logoutUser() {
+    _api.token = null;
   }
 
   Future<List<Map<String, dynamic>>> getActiveUsers() async {
-    final conn = await _conn;
-    final r = await conn.query(
-      "SELECT id, name, position, email, role, status FROM app_users WHERE status = 'active' ORDER BY id ASC",
-    );
-    return r.map((row) => _convertRow(row.fields)).toList();
+    final res = await _auth('users_active');
+    return (res['rows'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
   /// Akun baru yang belum disetujui + permintaan reset password.
   /// Kolom `request_type`: 'register' atau 'reset'.
   Future<List<Map<String, dynamic>>> getPendingRequests() async {
-    final conn = await _conn;
-    final r = await conn.query('''
-      SELECT id, name, position, email,
-             IF(status = 'pending', 'register', 'reset') AS request_type
-      FROM app_users
-      WHERE status = 'pending' OR pending_hash IS NOT NULL
-      ORDER BY id ASC
-    ''');
-    return r.map((row) => _convertRow(row.fields)).toList();
+    final res = await _auth('users_pending');
+    return (res['rows'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
   Future<void> approveUser(int id) async {
-    final conn = await _conn;
-    final label = await _labelsOf('app_users', 'email', [id]);
-    await conn.query("UPDATE app_users SET status = 'active', approved_at = NOW() WHERE id = ?", [id]);
-    await _log('update', 'User', label.isEmpty ? '#$id' : label.first, detail: 'Akun disetujui');
+    await _auth('user_approve', {'id': id});
   }
 
   Future<void> rejectUser(int id) async {
-    final conn = await _conn;
-    final label = await _labelsOf('app_users', 'email', [id]);
-    await conn.query("UPDATE app_users SET status = 'rejected' WHERE id = ?", [id]);
-    await _log('update', 'User', label.isEmpty ? '#$id' : label.first, detail: 'Akun ditolak');
+    await _auth('user_reject', {'id': id});
   }
 
   /// Permintaan ganti password dari layar "Lupa password" -- baru
   /// berlaku setelah owner menyetujui (lihat [approveReset]).
   Future<void> requestPasswordReset(String email, String newPassword) async {
-    final conn = await _conn;
-    final r = await conn.query(
-      "SELECT id FROM app_users WHERE LOWER(email) = LOWER(?) AND status = 'active'",
-      [email],
-    );
-    if (r.isEmpty) throw AuthException('Email tidak ditemukan atau akun belum aktif.');
-    final salt = _newSalt();
-    await conn.query(
-      'UPDATE app_users SET pending_salt = ?, pending_hash = SHA2(CONCAT(?, ?), 256) WHERE LOWER(email) = LOWER(?)',
-      [salt, salt, newPassword, email],
-    );
+    await _auth('request_reset', {'email': email, 'new_password': newPassword});
   }
 
   Future<void> approveReset(int id) async {
-    final conn = await _conn;
-    final label = await _labelsOf('app_users', 'email', [id]);
-    await conn.query(
-      '''UPDATE app_users SET password_salt = pending_salt, password_hash = pending_hash,
-         pending_salt = NULL, pending_hash = NULL WHERE id = ? AND pending_hash IS NOT NULL''',
-      [id],
-    );
-    await _log('update', 'User', label.isEmpty ? '#$id' : label.first, detail: 'Reset password disetujui');
+    await _auth('reset_approve', {'id': id});
   }
 
   Future<void> rejectReset(int id) async {
-    final conn = await _conn;
-    final label = await _labelsOf('app_users', 'email', [id]);
-    await conn.query('UPDATE app_users SET pending_salt = NULL, pending_hash = NULL WHERE id = ?', [id]);
-    await _log('update', 'User', label.isEmpty ? '#$id' : label.first, detail: 'Reset password ditolak');
+    await _auth('reset_reject', {'id': id});
+  }
+
+  /// Owner menghapus user (Management User > Existing User). Akun owner
+  /// dan akun yang sedang login tidak bisa dihapus.
+  Future<void> deleteUser(int id) async {
+    await _auth('user_delete', {'id': id});
   }
 
   /// Owner mengganti password user langsung (Management User > Change
   /// Password).
   Future<void> setUserPassword(String email, String newPassword) async {
-    final conn = await _conn;
-    final r = await conn.query('SELECT id FROM app_users WHERE LOWER(email) = LOWER(?)', [email]);
-    if (r.isEmpty) throw AuthException('User / email tidak ditemukan.');
-    final salt = _newSalt();
-    await conn.query(
-      '''UPDATE app_users SET password_salt = ?, password_hash = SHA2(CONCAT(?, ?), 256),
-         pending_salt = NULL, pending_hash = NULL WHERE LOWER(email) = LOWER(?)''',
-      [salt, salt, newPassword, email],
-    );
-    await _log('update', 'User', email, detail: 'Password diganti owner');
+    await _auth('user_set_password', {'email': email, 'new_password': newPassword});
   }
 
   /// Riwayat aktivitas terbaru. [module] null = semua modul.
   Future<List<Map<String, dynamic>>> getActivityLogs({String? module, String? search, int limit = 500}) async {
-    final conn = await _conn;
-    final where = <String>[];
-    final params = <Object?>[];
-    if (module != null && module.isNotEmpty) {
-      where.add('module = ?');
-      params.add(module);
-    }
-    if (search != null && search.trim().isNotEmpty) {
-      where.add('(user_name LIKE ? OR record_label LIKE ? OR detail LIKE ?)');
-      final like = '%${search.trim()}%';
-      params.addAll([like, like, like]);
-    }
-    final sql = 'SELECT * FROM activity_logs ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} '
-        'ORDER BY id DESC LIMIT $limit';
-    final r = await conn.query(sql, params);
-    return r.map((row) => _convertRow(row.fields)).toList();
+    final res = await _auth('logs', {'module': module, 'search': search, 'limit': limit});
+    return (res['rows'] as List).map((e) {
+      final m = Map<String, dynamic>.from(e as Map);
+      final c = DateTime.tryParse(_s(m['created_at']).replaceFirst(' ', 'T'));
+      if (c != null) m['created_at'] = DateTime.utc(c.year, c.month, c.day, c.hour, c.minute, c.second);
+      return m;
+    }).toList();
   }
 }
 

@@ -80,6 +80,36 @@ class _ManagementUserScreenState extends State<ManagementUserScreen> {
     }
   }
 
+  Future<void> _deleteUser(Map<String, dynamic> u) async {
+    final email = (u['email'] ?? '').toString();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.delete_outline, color: AppColors.danger, size: 40),
+        title: const Text('Hapus user?'),
+        content: Text('$email akan dihapus dan tidak bisa login lagi.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus', style: TextStyle(color: AppColors.danger)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await DatabaseService.instance.deleteUser((u['id'] as num).toInt());
+      if (!mounted) return;
+      showAuthSnack(context, 'User dihapus.');
+      await _load();
+    } on AuthException catch (e) {
+      if (mounted) showAuthSnack(context, e.message, error: true);
+    } catch (e) {
+      if (mounted) showAuthSnack(context, 'Gagal: $e', error: true);
+    }
+  }
+
   Future<void> _savePassword() async {
     if (_pwEmail.text.trim().isEmpty || _pw1.text.isEmpty || _pw2.text.isEmpty) {
       showAuthSnack(context, 'Semua kolom wajib diisi.', error: true);
@@ -286,6 +316,17 @@ class _ManagementUserScreenState extends State<ManagementUserScreen> {
           ),
           _chip(isOwner ? 'Owner' : 'Active', isOwner ? const Color(0xFF1F5FBF) : const Color(0xFF1B6B2F),
               isOwner ? const Color(0xFFE3EAF8) : const Color(0xFFDDF3E2)),
+          SizedBox(
+            width: 48,
+            child: isOwner
+                ? null
+                : IconButton(
+                    tooltip: 'Hapus user',
+                    onPressed: () => _deleteUser(u),
+                    style: IconButton.styleFrom(backgroundColor: const Color(0xFFFBE0E0)),
+                    icon: const Icon(Icons.delete_outline, color: Color(0xFFC62828), size: 20),
+                  ),
+          ),
         ]),
       ));
     }
@@ -294,6 +335,7 @@ class _ManagementUserScreenState extends State<ManagementUserScreen> {
         SizedBox(width: 36, child: Text('No.', style: _hStyle)),
         Expanded(child: Text('User / Email', style: _hStyle)),
         Text('Status', style: _hStyle),
+        SizedBox(width: 48, child: Text('Hapus', style: _hStyle, textAlign: TextAlign.center)),
       ],
       rows,
       'Belum ada user.',
